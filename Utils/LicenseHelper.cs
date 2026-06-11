@@ -41,6 +41,9 @@ namespace MyLanService.Utils
         private string windowsUserSID;
         private string username;
 
+        // Public getter for gateway's UUID to identify host vs additional users
+        public string GatewayUUID => uuid;
+
         // Constructor with DI for ILogger
         public LicenseHelper(ILogger<LicenseHelper> logger)
         {

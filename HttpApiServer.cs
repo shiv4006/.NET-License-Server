@@ -261,6 +261,104 @@ namespace MyLanService
 
             app.MapGet("/license/status/all", HandleAllLicenseStatus);
 
+            // Endpoint to get all sessions as JSON
+            app.MapGet(
+                "/api/license/sessions",
+                () =>
+                {
+                    var sessionsField = typeof(LicenseStateManager).GetField(
+                        "_activeLicenses",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance
+                    );
+                    var activeLicenses = sessionsField?.GetValue(_licenseStateManager)
+                        as ConcurrentDictionary<string, LicenseSession>;
+
+                    var gatewayUUID = _licenseHelper.GatewayUUID;
+                    var licenseInfo = _licenseInfoProvider.GetLicenseInfo();
+
+                    var sessions = activeLicenses?
+                        .Select(kv => new
+                        {
+                            sessionId = kv.Key,
+                            clientId = kv.Value.ClientId,
+                            uuid = kv.Value.UUID,
+                            hostname = kv.Value.Hostname,
+                            username = kv.Value.Username,
+                            macAddress = kv.Value.MACAddress,
+                            assignedAt = kv.Value.AssignedAt,
+                            lastHeartbeat = kv.Value.LastHeartbeat,
+                            active = kv.Value.Active,
+                            isHost = kv.Value.UUID?.Equals(gatewayUUID, StringComparison.OrdinalIgnoreCase) ?? false,
+                        })
+                        .ToList();
+
+                    var sessionCount = sessions?.Count ?? 0;
+                    var activeCount = sessions?.Count(s => s.active) ?? 0;
+                    var inactiveCount = sessions?.Count(s => !s.active) ?? 0;
+
+                    return Results.Ok(new
+                    {
+                        success = true,
+                        maxLicenses = _licenseStateManager._maxLicenses,
+                        hostUUID = gatewayUUID,
+                        licenseKey = licenseInfo?.LicenseKey,
+                        expiryTimestamp = licenseInfo?.ExpiryTimestamp ?? 0,
+                        totalSessions = sessionCount,
+                        activeSessions = activeCount,
+                        inactiveSessions = inactiveCount,
+                        remainingSlots = _licenseStateManager._maxLicenses - sessionCount,
+                        sessions,
+                    });
+                }
+            );
+
+            // Endpoint to get license info summary
+            app.MapGet(
+                "/api/license/info",
+                () =>
+                {
+                    var activeSessions = _licenseStateManager.ActiveCount;
+                    var maxLicenses = _licenseStateManager._maxLicenses;
+                    var licenseInfo = _licenseInfoProvider.GetLicenseInfo();
+
+                    // Count active and inactive sessions
+                    var activeCount = 0;
+                    var inactiveCount = 0;
+
+                    var sessionsField = typeof(LicenseStateManager).GetField(
+                        "_activeLicenses",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance
+                    );
+                    var activeLicenses = sessionsField?.GetValue(_licenseStateManager)
+                        as ConcurrentDictionary<string, LicenseSession>;
+
+                    if (activeLicenses != null)
+                    {
+                        foreach (var session in activeLicenses.Values)
+                        {
+                            if (session.Active)
+                                activeCount++;
+                            else
+                                inactiveCount++;
+                        }
+                    }
+
+                    var totalSessions = activeCount + inactiveCount;
+
+                    return Results.Ok(new
+                    {
+                        maxLicenses,
+                        activeSessions = activeCount,
+                        inactiveSessions = inactiveCount,
+                        totalSessions,
+                        remainingSlots = maxLicenses - totalSessions,
+                        licenseKey = licenseInfo?.LicenseKey,
+                        expiryTimestamp = licenseInfo?.ExpiryTimestamp ?? 0,
+                        hostUUID = _licenseHelper.GatewayUUID,
+                    });
+                }
+            );
+
             // Endpoint to record the usage of one license statement
             app.MapPost(
                 "/api/license/use-statement",
@@ -1299,6 +1397,9 @@ namespace MyLanService
                 sessionsField.GetValue(_licenseStateManager)
                 as ConcurrentDictionary<string, LicenseSession>;
 
+            // Get gateway's UUID to identify host
+            var gatewayUUID = _licenseHelper.GatewayUUID;
+
             var allSessions = activeLicenses!
                 .Select(kv => new
                 {
@@ -1314,6 +1415,7 @@ namespace MyLanService
                         LastHeartbeat = kv.Value.LastHeartbeat?.ToString("yyyy-MM-dd HH:mm:ss")
                             ?? "Never",
                         kv.Value.Active,
+                        IsHost = kv.Value.UUID?.Equals(gatewayUUID, StringComparison.OrdinalIgnoreCase) ?? false,
                     },
                 })
                 .ToList();
@@ -1538,7 +1640,7 @@ namespace MyLanService
             </div>
             <div class='stat-card'>
                 <h3>Total Licenses</h3>
-                <div class='stat-value'>{allSessions.Count}</div>
+                <div class='stat-value'>{_licenseStateManager._maxLicenses}</div>
             </div>
             <div class='stat-card'>
                 <h3>Inactive Licenses</h3>
@@ -1554,6 +1656,7 @@ namespace MyLanService
             <table class='license-table' id='licenseTable'>
                 <thead>
                     <tr>
+                        <th>Type</th>
                         <th>Status</th>
                         <th>Hostname</th>
                         <th>Username</th>
@@ -1567,6 +1670,11 @@ namespace MyLanService
                 <tbody>
                     {string.Join("", allSessions.Select(session => $@"
                     <tr>
+                        <td>
+                            {(session.SessionDetails.IsHost
+                                ? "<span style='color: #9b59b6; font-weight: 600;'><i class='fas fa-crown status-icon'></i> Host</span>"
+                                : "<span style='color: #3498db; font-weight: 600;'><i class='fas fa-user status-icon'></i> Additional</span>")}
+                        </td>
                         <td>
                             {(session.SessionDetails.Active
                                 ? "<span class='status-active'><i class='fas fa-circle status-icon'></i> Active</span>"
