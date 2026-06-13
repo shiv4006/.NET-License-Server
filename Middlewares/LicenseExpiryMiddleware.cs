@@ -42,7 +42,11 @@ namespace MyLanService.Middlewares
                 {
                     "/api/activate-license",
                     "/api/health",
+                    "/api/license/sessions",
+                    "/api/license/validate-session",
+                    "/api/license/info",
                     "/license/status/all/",
+                    "/license/status/all",
                     "/db/test/firewall",
                     "/db/test/network",
                 };

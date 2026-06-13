@@ -276,21 +276,79 @@ namespace MyLanService
                     var gatewayUUID = _licenseHelper.GatewayUUID;
                     var licenseInfo = _licenseInfoProvider.GetLicenseInfo();
 
-                    var sessions = activeLicenses?
-                        .Select(kv => new
+                    // Find the earliest assignedAt as fallback for host detection
+                    LicenseSession? earliestSession = null;
+                    if (activeLicenses != null && activeLicenses.Count > 0)
+                    {
+                        earliestSession = activeLicenses.Values
+                            .OrderBy(s => s.AssignedAt)
+                            .FirstOrDefault();
+                    }
+                    var earliestSessionUUID = earliestSession?.UUID;
+
+                    // Find host session (by UUID match or earliest assignedAt)
+                    LicenseSession? hostSession = null;
+                    string hostDetectionMethod = "none";
+
+                    // Primary: Find session matching gateway UUID
+                    if (!string.IsNullOrEmpty(gatewayUUID) && activeLicenses != null)
+                    {
+                        hostSession = activeLicenses.Values
+                            .FirstOrDefault(s => s.UUID?.Equals(gatewayUUID, StringComparison.OrdinalIgnoreCase) ?? false);
+                        if (hostSession != null)
                         {
-                            sessionId = kv.Key,
-                            clientId = kv.Value.ClientId,
-                            uuid = kv.Value.UUID,
-                            hostname = kv.Value.Hostname,
-                            username = kv.Value.Username,
-                            macAddress = kv.Value.MACAddress,
-                            assignedAt = kv.Value.AssignedAt,
-                            lastHeartbeat = kv.Value.LastHeartbeat,
-                            active = kv.Value.Active,
-                            isHost = kv.Value.UUID?.Equals(gatewayUUID, StringComparison.OrdinalIgnoreCase) ?? false,
+                            hostDetectionMethod = "uuid_match";
+                        }
+                    }
+
+                    // Fallback: Use earliest assignedAt
+                    if (hostSession == null && earliestSession != null)
+                    {
+                        hostSession = earliestSession;
+                        hostDetectionMethod = "earliest_assigned";
+                    }
+
+                    // Build host summary object
+                    var host = hostSession != null ? new
+                    {
+                        uuid = hostSession.UUID,
+                        hostname = hostSession.Hostname,
+                        username = hostSession.Username,
+                        macAddress = hostSession.MACAddress,
+                        assignedAt = hostSession.AssignedAt,
+                        lastHeartbeat = hostSession.LastHeartbeat,
+                        active = hostSession.Active,
+                        detectionMethod = hostDetectionMethod,
+                    } : null;
+
+                    var sessions = activeLicenses?
+                        .Select(kv =>
+                        {
+                            // Primary: match gateway UUID
+                            var isHostByUUID = kv.Value.UUID?.Equals(gatewayUUID, StringComparison.OrdinalIgnoreCase) ?? false;
+                            // Fallback: earliest assignedAt timestamp
+                            var isHostByTimestamp = kv.Value.UUID?.Equals(earliestSessionUUID, StringComparison.OrdinalIgnoreCase) ?? false;
+
+                            return new
+                            {
+                                sessionId = kv.Key,
+                                clientId = kv.Value.ClientId,
+                                uuid = kv.Value.UUID,
+                                hostname = kv.Value.Hostname,
+                                username = kv.Value.Username,
+                                macAddress = kv.Value.MACAddress,
+                                assignedAt = kv.Value.AssignedAt,
+                                lastHeartbeat = kv.Value.LastHeartbeat,
+                                active = kv.Value.Active,
+                                isHost = isHostByUUID || (hostDetectionMethod == "earliest_assigned" && isHostByTimestamp),
+                                isHostByTimestamp = isHostByTimestamp,
+                                hostDetectionMethod = isHostByUUID ? "uuid_match" : (isHostByTimestamp ? "earliest_assigned" : "none"),
+                            };
                         })
                         .ToList();
+
+                    // Separate additional PCs (non-host sessions)
+                    var additionalPCs = sessions?.Where(s => !s.isHost).ToList();
 
                     var sessionCount = sessions?.Count ?? 0;
                     var activeCount = sessions?.Count(s => s.active) ?? 0;
@@ -301,12 +359,16 @@ namespace MyLanService
                         success = true,
                         maxLicenses = _licenseStateManager._maxLicenses,
                         hostUUID = gatewayUUID,
+                        hostUUIDByTimestamp = earliestSessionUUID,
                         licenseKey = licenseInfo?.LicenseKey,
                         expiryTimestamp = licenseInfo?.ExpiryTimestamp ?? 0,
                         totalSessions = sessionCount,
                         activeSessions = activeCount,
                         inactiveSessions = inactiveCount,
                         remainingSlots = _licenseStateManager._maxLicenses - sessionCount,
+                        host,
+                        additionalPCsCount = additionalPCs?.Count ?? 0,
+                        additionalPCs,
                         sessions,
                     });
                 }
